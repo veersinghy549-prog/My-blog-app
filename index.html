@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>फ़ोटो से ब्लॉग</title>
 <link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;700&family=Tiro+Devanagari+Hindi&display=swap" rel="stylesheet">
-<script src="https://accounts.google.com/gsi/client" async></script>
 <style>
 :root{color-scheme:light dark;--bg:#eef1f8;--card:#fff;--ink:#17213f;--line:#c5cde0;--go:#f2a51a}
 @media(prefers-color-scheme:dark){:root{--bg:#10162b;--card:#1a2240;--ink:#e9ecf7;--line:#36416a}}
@@ -28,6 +27,7 @@ iframe{height:420px;background:#fff;border:1px solid var(--line)}
 <details id="set"><summary>सेटिंग (सिर्फ़ पहली बार)</summary>
 <input id="key" type="password" placeholder="Gemini API key">
 <input id="cid" placeholder="Google OAuth Client ID">
+<p>Google में "Authorized redirect URIs" में यह पता डालें:<br><b id="uri" style="word-break:break-all;user-select:all"></b></p>
 </details>
 <input id="file" type="file" accept="image/*">
 <img id="pic" hidden alt="चुनी हुई फ़ोटो">
@@ -47,7 +47,9 @@ iframe{height:420px;background:#fff;border:1px solid var(--line)}
 </main>
 <script>
 const $=id=>document.getElementById(id);
-let img="",token="",expires=0;
+let img="";
+const uri=location.origin+location.pathname;
+$("uri").textContent=uri;
 for(const k of ["key","cid"]){
   try{$(k).value=localStorage.getItem(k)||""}catch(e){}
   $(k).onchange=()=>{try{localStorage.setItem(k,$(k).value.trim())}catch(e){}};
@@ -98,24 +100,27 @@ $("make").onclick=async()=>{
   $("make").disabled=false;
 };
 
-function login(){
-  if(token&&Date.now()<expires)return Promise.resolve(token);
-  return new Promise((ok,no)=>{
-    if(!window.google)return no(new Error("Google लॉगिन लोड नहीं हुआ, पेज रीफ़्रेश करें"));
-    if(!$("cid").value.trim())return no(new Error("सेटिंग में Client ID डालें"));
-    google.accounts.oauth2.initTokenClient({
-      client_id:$("cid").value.trim(),scope:"https://www.googleapis.com/auth/blogger",
-      callback:r=>{if(r.error)return no(new Error(r.error));token=r.access_token;expires=Date.now()+(r.expires_in-60)*1000;ok(token)},
-      error_callback:e=>no(new Error(e.type))
-    }).requestAccessToken();
-  });
+function login(isDraft){
+  const cid=$("cid").value.trim();
+  if(!cid){$("set").open=true;return say("सेटिंग में Client ID डालें")}
+  const state=String(crypto.getRandomValues(new Uint32Array(1))[0]);
+  try{
+    sessionStorage.setItem("pending",JSON.stringify({state,isDraft,img,title:$("title").value,body:$("body").value,tags:$("tags").value}));
+  }catch(e){return say("ब्लॉग सेव नहीं हो पाया। Chrome के सामान्य टैब में खोलें।")}
+  location.assign("https://accounts.google.com/o/oauth2/v2/auth?"+new URLSearchParams({client_id:cid,redirect_uri:uri,response_type:"token",scope:"https://www.googleapis.com/auth/blogger",state}));
 }
 async function send(isDraft){
   if(!isDraft&&!$("pub").dataset.sure){$("pub").dataset.sure=1;$("pub").textContent="पक्का? पब्लिश के लिए दोबारा दबाएँ";return}
   delete $("pub").dataset.sure;$("pub").textContent="सीधे पब्लिश करो";
+  post(isDraft);
+}
+async function post(isDraft){
+  let t;
+  try{t=JSON.parse(sessionStorage.getItem("token"))}catch(e){}
+  if(!t||Date.now()>t.expires)return login(isDraft);
   $("draft").disabled=$("pub").disabled=true;
   try{
-    const h={Authorization:"Bearer "+await login(),"Content-Type":"application/json"};
+    const h={Authorization:"Bearer "+t.value,"Content-Type":"application/json"};
     say("Blogger में भेज रहे हैं…");
     const base="https://www.googleapis.com/blogger/v3/";
     const blog=(await api(base+"users/self/blogs",{headers:h})).items?.[0];
@@ -130,6 +135,22 @@ async function send(isDraft){
 }
 $("draft").onclick=()=>send(true);
 $("pub").onclick=()=>send(false);
+
+// Google लॉगिन से लौटने पर
+(()=>{
+  let p;
+  try{p=JSON.parse(sessionStorage.getItem("pending"))}catch(e){}
+  if(!p)return;
+  img=p.img;$("title").value=p.title;$("body").value=p.body;$("tags").value=p.tags;
+  if(img){$("pic").src=img;$("pic").hidden=false}
+  $("out").hidden=false;show();
+  const q=new URLSearchParams(location.hash.slice(1));
+  if(!q.get("state"))return;
+  history.replaceState(null,"",uri);
+  if(q.get("state")!==p.state||!q.get("access_token"))return say("लॉगिन पूरा नहीं हुआ: "+(q.get("error")||"दोबारा कोशिश करें"));
+  sessionStorage.setItem("token",JSON.stringify({value:q.get("access_token"),expires:Date.now()+(q.get("expires_in")-60)*1000}));
+  post(p.isDraft);
+})();
 </script>
 </body>
 </html>
