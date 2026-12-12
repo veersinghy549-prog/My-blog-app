@@ -74,12 +74,26 @@ async function api(url,opt){
   if(!r.ok)throw new Error(d.error?.message||r.status);
   return d;
 }
-async function model(h){
+async function models(h){
   const d=await api("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200",{headers:h});
-  const ok=d.models.filter(m=>m.supportedGenerationMethods?.includes("generateContent")&&/flash/.test(m.name)&&!/image|tts|live|lite|audio/.test(m.name)).map(m=>m.name);
-  const pick=ok.find(n=>n==="models/gemini-flash-latest")||ok.sort().reverse()[0];
-  if(!pick)throw new Error("कोई Gemini flash मॉडल नहीं मिला");
-  return pick;
+  const ok=d.models.filter(m=>m.supportedGenerationMethods?.includes("generateContent")&&/flash/.test(m.name)&&!/image|tts|live|audio/.test(m.name)).map(m=>m.name);
+  const first="models/gemini-flash-latest";
+  const list=[...new Set([...(ok.includes(first)?[first]:[]),...ok.sort().reverse()])].slice(0,5);
+  if(!list.length)throw new Error("कोई Gemini flash मॉडल नहीं मिला");
+  return list;
+}
+async function generate(h,body){
+  let last;
+  for(const m of await models(h)){
+    try{return await api(`https://generativelanguage.googleapis.com/v1beta/${m}:generateContent`,{method:"POST",headers:h,body})}
+    catch(e){
+      last=e;
+      if(!/demand|overload|quota|unavailable|exhausted|not found|not supported/i.test(e.message))throw e;
+      say("मॉडल व्यस्त है, दूसरा आज़मा रहे हैं…");
+      await new Promise(ok=>setTimeout(ok,2000));
+    }
+  }
+  throw last;
 }
 
 $("make").onclick=async()=>{
@@ -90,9 +104,9 @@ $("make").onclick=async()=>{
   try{
     const h={"x-goog-api-key":key,"Content-Type":"application/json"};
     const prompt=`Look at this image and write a complete, original blog post in ${$("lang").value}, 600-900 words. Topic: ${$("note").value||"none"}. Important points from the author that MUST all be covered accurately: ${$("must").value||"none"}. Do not invent names, prices or facts you cannot see and the author did not give. Return JSON: {"title":string,"html":string (only h2,h3,p,ul,li,strong; start with a short intro, use several h2 headings, bold key phrases with strong, end with a conclusion),"labels":[string]}`;
-    const d=await api(`https://generativelanguage.googleapis.com/v1beta/${await model(h)}:generateContent`,{method:"POST",headers:h,body:JSON.stringify({
+    const d=await generate(h,JSON.stringify({
       contents:[{parts:[{text:prompt},{inline_data:{mime_type:"image/jpeg",data:img.split(",")[1]}}]}],
-      generationConfig:{responseMimeType:"application/json"}})});
+      generationConfig:{responseMimeType:"application/json"}}));
     const j=JSON.parse(d.candidates[0].content.parts.map(p=>p.text||"").join(""));
     $("title").value=j.title;$("body").value=j.html;$("tags").value=(j.labels||[]).join(", ");
     $("out").hidden=false;show();say("तैयार है। पढ़कर जाँच लें, फिर Blogger में भेजें।");
