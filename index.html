@@ -43,6 +43,7 @@ iframe{height:420px;background:#fff;border:1px solid var(--line)}
 <input id="tags" aria-label="लेबल" placeholder="लेबल, कॉमा से अलग">
 <iframe id="view" sandbox title="ब्लॉग प्रीव्यू"></iframe>
 <details><summary>लिखावट बदलें (HTML)</summary><textarea id="body" rows="12"></textarea></details>
+<button id="copy" type="button">फ़ोटो समेत ब्लॉग (HTML) कॉपी करो</button>
 <button id="draft">Blogger में ड्राफ़्ट सेव करो</button>
 <button id="pub">सीधे पब्लिश करो</button>
 </section>
@@ -171,6 +172,12 @@ async function post(isDraft){
   }catch(e){say("Blogger में नहीं गया: "+e.message);return false}
   finally{$("draft").disabled=$("pub").disabled=false}
 }
+$("copy").onclick=async()=>{
+  try{
+    await navigator.clipboard.writeText(full());
+    say("कॉपी हो गया। Blogger में नई पोस्ट को HTML view में बदलकर पेस्ट करें। शीर्षक अलग से डालें।");
+  }catch(e){say("कॉपी नहीं हुआ। यह पेज Chrome में खोलें।")}
+};
 $("draft").onclick=()=>send(true);
 $("pub").onclick=()=>send(false);
 
